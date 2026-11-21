@@ -23,10 +23,10 @@ Running a LAN party with hundreds of PCs on one broadcast domain doesn't scale. 
 - **Selective forwarding** — only whitelisted UDP ports are forwarded, no accidental DHCP or SSDP leaks
 - **Rate limiting** — optional per-source-IP+port rate limiter prevents broadcast storms and loops
 - **Directed broadcast rewriting** — subnet-directed broadcasts (e.g. `10.0.0.255`) are rewritten to the global broadcast address (`255.255.255.255`) on forwarded packets, so they are accepted on VLANs with different subnets
-- **Multi-architecture** — pre-built binaries for x86_64, ARM64 and ARM 32-bit (Raspberry Pi)
+- **64-bit architectures** — pre-built Rust binaries for x86_64 and ARM64 (aarch64, e.g. Raspberry Pi 4/5 with a 64-bit OS); 32-bit ARM is no longer built
 - **Auto-detect interfaces** — use `-a` to listen on all available network interfaces
 - **Stat logging** — optional packet statistics to file for InfluxDB ingestion
-- **Lightweight** — single binary, no dependencies beyond libpcap
+- **Lightweight** — single binary; the prebuilt release needs glibc 2.36+, `libpcap.so.0.8` and `libgcc_s.so.1` at runtime
 
 ## 🚀 Quick Start
 
@@ -38,7 +38,6 @@ Download from the [Releases page](https://github.com/slgfire/service-discovery-h
 |------|-------------|
 | `sdh-proxy-linux-x86_64.tar.gz` | Linux x86_64 (64-bit) |
 | `sdh-proxy-linux-aarch64.tar.gz` | Linux ARM64 (Raspberry Pi 4/5, 64-bit OS) |
-| `sdh-proxy-linux-armhf.tar.gz` | Linux ARM 32-bit (Raspberry Pi 2/3/4, 32-bit OS) |
 
 ```bash
 tar xzf sdh-proxy-linux-*.tar.gz
@@ -52,19 +51,27 @@ libpcap runtime automatically if it is missing.
 Prefer running it manually?
 
 ```bash
-sudo apt install libpcap0.8       # runtime dependency (all platforms)
+sudo apt install libpcap0.8 libgcc-s1   # runtime dependencies (Debian/Ubuntu package names)
 sudo ./sdh-proxy -p config/ports -i config/interfaces -r
 ```
 
 ### Build from source
 
+The default build is the Rust implementation (binary `sdh-proxy`). It needs a Rust toolchain, a C compiler/linker and the libpcap development package at build time. Prebuilt release binaries are built in `rust:1-bookworm` for 64-bit x86_64 and aarch64 only and are meant for Debian bookworm-compatible systems: glibc 2.36 or newer (a conservative baseline), dynamically linked against `libpcap.so.0.8` and `libgcc_s.so.1` (Debian packages `libpcap0.8` and `libgcc-s1`). Other libpcap builds or sonames are not promised to work; build from source there.
+
 ```bash
 sudo apt install build-essential libpcap-dev
-make
+cargo build --locked --release
+cp target/release/sdh-proxy .     # the installer expects ./sdh-proxy
 sudo ./deploy/install.sh          # picks up the binary you just built
 # — or run it directly:
 sudo ./sdh-proxy -p config/ports -i config/interfaces -r
 ```
+
+Tests: `cargo test --locked --all-targets` (needs libpcap-dev) and
+`cargo test --locked --all-targets --no-default-features` (core and reactor logic only, no libpcap linked).
+
+The original C sources (`src/`, `lib/`, `Makefile`) are kept for history. `make` still builds that C version but is not the default build and is not what CI or releases ship.
 
 ## ⚙️ Usage
 
@@ -145,11 +152,7 @@ sudo ./sdh-proxy -c /etc/sdh-proxy.conf
 
 If no flags are given, SDH automatically looks for `/etc/sdh-proxy.conf`.
 
-CLI flags override config file values, so you can use a config as baseline and override specific settings:
-
-```bash
-sudo ./sdh-proxy -c /etc/sdh-proxy.conf -d    # config + debug mode
-```
+Command-line flags and list files are processed first, then the config file is applied on top: its `[settings]` values win over the same flags (for example `debug = no` in the file overrides `-d`), and its `[interfaces]` and `[ports]` entries are added to those given on the command line. To enable debug output, set `debug = yes` in the config file (or pass `-d` with a config that does not set `debug`).
 
 The config file uses a simple section-based format (`sdh-proxy.conf.example` is included in releases):
 
@@ -192,7 +195,9 @@ Lines starting with `#` are comments. The `[interfaces]` and `[ports]` sections 
 The release installer (`sudo ./deploy/install.sh`) sets all of this up for you. From source:
 
 ```bash
-sudo make install
+sudo install -D -m 755 sdh-proxy /usr/local/bin/sdh-proxy
+sudo install -D -m 644 deploy/sdh-proxy.service /lib/systemd/system/sdh-proxy.service
+sudo install -D -m 644 config/sdh-proxy.conf.example /etc/sdh-proxy.conf
 # Edit /etc/sdh-proxy.conf to match your setup
 sudo systemctl daemon-reload
 sudo systemctl enable --now sdh-proxy
@@ -222,6 +227,18 @@ Enable with `-l` to write packet statistics to `sdh.stat`. Use [this script](htt
 
 Full details in [GAMES.md](GAMES.md).
 
+## 🦀 Rust Port: Behavior and Limits
+
+Command line, config file and systemd interface are unchanged. Behavior that differs from the C version:
+
+- **Strict validation** — a frame is forwarded only if it is an Ethernet broadcast (destination MAC ff:ff:ff:ff:ff:ff), IPv4 (EtherType 0x0800, so VLAN-tagged frames are dropped), UDP, with consistent IP header length, total length and UDP length, no fragmentation, and a captured length equal to the on-wire length. Anything else is dropped and counted.
+- **Snaplen 1540** — captured frames are limited to 1540 bytes.
+- **Broadcast rewrite** — with `rewrite_broadcast`, a destination other than `255.255.255.255` is rewritten to it, the IPv4 header checksum is recomputed and the UDP checksum is set to 0. Otherwise the frame is forwarded unchanged.
+- **Interfaces** — capture is inbound-only and Ethernet-only; with `-a`/`auto`, only interfaces with an unsupported link type or that cannot be selected for polling are skipped; any other failure (permissions, open, filter, direction, non-blocking mode) is fatal, as is any failure on an explicitly named interface.
+- **No GUI** — command-line daemon only.
+
+Evidence limits: unit tests (fake I/O, packet golden vectors, a real-subprocess SIGINT/SIGTERM test) run without network access. There has been no live capture/injection test and no real VLAN end-to-end proof of the Rust build. The aarch64 and x86_64 release builds are produced by the GitHub workflows; this repository change does not include a recorded workflow run.
+
 ## ⚠️ Important Notes
 
 - Only **one** SDH instance per VLAN. Multiple instances on shared VLANs **will** cause a broadcast loop.
@@ -238,7 +255,7 @@ This is a fork of [SirSquidness/service-discovery-helper](https://github.com/Sir
 - **Bugfix:** Filter string buffer dynamically sized instead of hardcoded 10KB — fixes segfault with large port lists
 - **Bugfix:** Subnet-directed broadcasts (e.g. `10.0.0.255`) are now rewritten to `255.255.255.255` on forwarded packets (`rewrite_broadcast`, on by default). Previously packets were forwarded unchanged, so hosts on VLANs with different subnets silently dropped them — the long-standing "doesn't work across VLANs" limitation of the original
 - **Bugfix:** `install.sh` now writes the generated config to `/etc/sdh-proxy.conf` (like `make install` and the systemd unit expect) instead of leaving it in the source directory
-- **CI/CD:** GitHub Actions workflows for automated builds on x86_64, ARM64 and ARM 32-bit
+- **CI/CD:** GitHub Actions workflows for automated builds on x86_64 and ARM64
 - **Releases:** Pre-built binaries available for download
 - **Config file:** Single config file support (`-c` flag) with auto-discovery of `/etc/sdh-proxy.conf`
 - **Graceful shutdown:** Signal handler for clean SIGTERM/SIGINT shutdown

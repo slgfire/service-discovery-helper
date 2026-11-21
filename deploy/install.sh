@@ -4,8 +4,9 @@ set -euo pipefail
 # Service Discovery Helper — Install Script
 # Installs the pre-built sdh-proxy binary, generates the config
 # interactively, and optionally sets up systemd.
-# (To install from source, run "make" in the repo root first — this script
-#  then picks up the binary you built.)
+# (To install from source, run "cargo build --release" and copy
+#  target/release/sdh-proxy to the repo root as ./sdh-proxy first — this
+#  script then picks up that binary.)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(dirname "$SCRIPT_DIR")"
@@ -220,7 +221,7 @@ preflight() {
         error "No sdh-proxy binary found in $REPO_DIR"
         error "Either download a release tarball (it includes the binary):"
         error "  https://github.com/slgfire/service-discovery-helper/releases"
-        error "or build from source with 'make' and re-run this script."
+        error "or build with 'cargo build --release', copy target/release/sdh-proxy to $REPO_DIR/sdh-proxy and re-run this script."
         exit 1
     fi
 

@@ -1,0 +1,22 @@
+[package]
+name = "sdh-proxy"
+version = "2.1.0"
+edition = "2021"
+
+[lib]
+name = "sdh_proxy"
+path = "rust/lib.rs"
+
+[[bin]]
+name = "sdh-proxy"
+path = "rust/main.rs"
+required-features = ["capture"]
+
+[features]
+# `capture` links libpcap. Core/reactor tests run with --no-default-features.
+default = ["capture"]
+capture = ["dep:pcap"]
+
+[dependencies]
+libc = "0.2"
+pcap = { version = "=2.5.0", optional = true }
