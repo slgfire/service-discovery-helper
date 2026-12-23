@@ -4,7 +4,7 @@ on:
   push:
     branches: [master, v2.0, rust-port]
   pull_request:
-    branches: [master, v2.0]
+    branches: [master, v2.0, rust-port]
 
 jobs:
   build:
@@ -44,3 +44,23 @@ jobs:
               cargo build --locked --release
               file "$CARGO_TARGET_DIR/release/sdh-proxy"
             '
+
+  # Real packets through the proxy: router + three client subnets in network
+  # namespaces (veth pairs). Runs on the host because it needs root and netns.
+  e2e:
+    runs-on: ubuntu-latest
+    name: End-to-end (netns, x86_64)
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpcap-dev iproute2 ethtool tcpdump
+
+      - name: Build
+        run: cargo build --locked --release
+
+      - name: End-to-end test
+        run: sudo tests/e2e/e2e.sh target/release/sdh-proxy

@@ -71,6 +71,11 @@ sudo ./sdh-proxy -p config/ports -i config/interfaces -r
 Tests: `cargo test --locked --all-targets` (needs libpcap-dev) and
 `cargo test --locked --all-targets --no-default-features` (core and reactor logic only, no libpcap linked).
 
+End-to-end test with real packets (Linux, root, needs `iproute2`, `ethtool`, `tcpdump`, `python3`):
+`sudo tests/e2e/e2e.sh target/release/sdh-proxy`. It builds a router namespace with three client
+subnets on veth pairs (like VLANs) and checks forwarding, port whitelist, broadcast rewrite,
+rate limiting, statistics and SIGTERM shutdown. CI runs it on every build.
+
 The original C sources (`src/`, `lib/`, `Makefile`) are kept for history. `make` still builds that C version but is not the default build and is not what CI or releases ship.
 
 ## ⚙️ Usage
@@ -237,7 +242,7 @@ Command line, config file and systemd interface are unchanged. Behavior that dif
 - **Interfaces** — capture is inbound-only and Ethernet-only; with `-a`/`auto`, only interfaces with an unsupported link type or that cannot be selected for polling are skipped; any other failure (permissions, open, filter, direction, non-blocking mode) is fatal, as is any failure on an explicitly named interface.
 - **No GUI** — command-line daemon only.
 
-Evidence limits: unit tests (fake I/O, packet golden vectors, a real-subprocess SIGINT/SIGTERM test) run without network access. There has been no live capture/injection test and no real VLAN end-to-end proof of the Rust build. The aarch64 and x86_64 release builds are produced by the GitHub workflows; this repository change does not include a recorded workflow run.
+Evidence limits: unit tests (fake I/O, packet golden vectors, a real-subprocess SIGINT/SIGTERM test) run without network access. Live capture/injection is covered by the network-namespace end-to-end test (`tests/e2e/`), which uses veth pairs, not real VLAN interfaces or NICs; there is no real VLAN end-to-end proof of the Rust build yet. The aarch64 and x86_64 release builds are produced by the GitHub workflows; this repository change does not include a recorded workflow run.
 
 ## ⚠️ Important Notes
 
